@@ -4,6 +4,7 @@ package e2evfkit
 
 import (
 	"flag"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -49,6 +50,7 @@ var helper = e2e_utils.NewSuiteHelper(e2e_utils.SuiteConfig{
 	ArtifactType: "applehv",
 	FormatType:   "raw.gz",
 	ConfigureGvproxy: func(cmd *types.GvproxyCommand, runDir string) {
+		cmd.EnableIPv6 = ipv6Enabled()
 		cmd.AddVfkitSocket("unixgram://" + filepath.Join(runDir, vfkitSockName))
 	},
 	ModifyGvproxyCmd: func(cmd *exec.Cmd) *exec.Cmd {
@@ -81,6 +83,13 @@ var helper = e2e_utils.NewSuiteHelper(e2e_utils.SuiteConfig{
 
 func init() {
 	helper.InitFlags()
+}
+
+// ipv6Enabled reports whether the IPv6 end-to-end tests should run. IPv6 is
+// opt-in because most development environments have no IPv6 connectivity; it is
+// turned on by the "make test-mac-ipv6" target via the TEST_IPV6 env var.
+func ipv6Enabled() bool {
+	return os.Getenv("TEST_IPV6") != ""
 }
 
 var _ = ginkgo.BeforeSuite(func() {
