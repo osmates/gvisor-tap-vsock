@@ -10,6 +10,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
 )
 
 func (n *VirtualNetwork) Dial(network, addr string) (net.Conn, error) {
@@ -60,11 +61,15 @@ func (n *VirtualNetwork) Listen(network, addr string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
+	address, protocol := tcpip.AddrFrom16Slice(ip.To16()), ipv6.ProtocolNumber
+	if ip4 := ip.To4(); ip4 != nil {
+		address, protocol = tcpip.AddrFrom4Slice(ip4), ipv4.ProtocolNumber
+	}
 	return gonet.ListenTCP(n.stack, tcpip.FullAddress{
 		NIC:  1,
-		Addr: tcpip.AddrFrom4Slice(ip.To4()),
+		Addr: address,
 		Port: port,
-	}, ipv4.ProtocolNumber)
+	}, protocol)
 }
 
 func splitIPPort(network string, addr string) (net.IP, uint16, error) {

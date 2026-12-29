@@ -5,6 +5,7 @@ import (
 	"net"
 	"testing"
 
+	"github.com/containers/gvisor-tap-vsock/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -85,5 +86,29 @@ func TestDialContextTCPFromNotPropagated(t *testing.T) {
 		&net.UDPAddr{IP: net.ParseIP("192.168.1.50"), Port: 12345},
 	} {
 		assert.Equal(t, want, dialAndGetSource(t, n, dialFrom(n, src)), "src=%v", src)
+	}
+}
+
+func TestListenOnTheGateway(t *testing.T) {
+	n, err := New(&types.Configuration{
+		MTU:               1500,
+		Subnet:            "10.0.2.0/24",
+		GatewayIP:         "10.0.2.1",
+		GatewayMacAddress: "5a:94:ef:e4:0c:dd",
+		EnableIPv6:        true,
+		SubnetIPv6:        "fd00::/64",
+		GatewayIPv6:       "fd00::1",
+	})
+	require.NoError(t, err)
+	defer n.Close()
+
+	for _, address := range []string{"10.0.2.1", "fd00::1"} {
+		ln, err := n.Listen("tcp", net.JoinHostPort(address, "0"))
+		require.NoError(t, err)
+		host, port, err := net.SplitHostPort(ln.Addr().String())
+		require.NoError(t, err)
+		assert.Equal(t, address, host)
+		assert.NotEqual(t, "0", port)
+		require.NoError(t, ln.Close())
 	}
 }
