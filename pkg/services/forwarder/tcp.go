@@ -41,6 +41,10 @@ func TCP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mute
 		natLock.Lock()
 		if replaced, ok := nat[localAddress]; ok {
 			localAddress = replaced
+		} else if isStackAddress(s, localAddress) {
+			natLock.Unlock()
+			r.Complete(true)
+			return
 		}
 		natLock.Unlock()
 		outbound, err := net.DialTimeout("tcp", net.JoinHostPort(localAddress.String(), fmt.Sprint(r.ID().LocalPort)), connectTimeout)
@@ -86,4 +90,18 @@ var ec2MetadataIPv6 = tcpip.AddrFrom16Slice(net.ParseIP("fd00:ec2::254").To16())
 // access to the EC2 metadata service is allowed.
 func isMetadataAddress(addr tcpip.Address) bool {
 	return linkLocal().Contains(addr) || addr == ec2MetadataIPv6
+}
+
+// isStackAddress reports whether addr is one of the stack's own addresses, such
+// as the gateway's. Only its listeners answer there: on the host's network the
+// same address is another machine's or nobody's.
+func isStackAddress(s *stack.Stack, addr tcpip.Address) bool {
+	for _, addresses := range s.AllAddresses() {
+		for _, own := range addresses {
+			if own.AddressWithPrefix.Address == addr {
+				return true
+			}
+		}
+	}
+	return false
 }

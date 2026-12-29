@@ -3,8 +3,11 @@ package virtualnetwork
 import (
 	"context"
 	"net"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/containers/gvisor-tap-vsock/pkg/services/forwarder"
 	"github.com/containers/gvisor-tap-vsock/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -111,4 +114,28 @@ func TestListenOnTheGateway(t *testing.T) {
 		assert.NotEqual(t, "0", port)
 		require.NoError(t, ln.Close())
 	}
+}
+
+// The host listens on the address the stack has too, so a forwarded connection
+// would succeed.
+func TestDoesNotForwardTheStacksOwnAddress(t *testing.T) {
+	host, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer host.Close()
+
+	n := newTestNetwork(t)
+	own := tcpip.AddrFrom4([4]byte{127, 0, 0, 1})
+	require.Nil(t, n.stack.AddProtocolAddress(1, tcpip.ProtocolAddress{
+		Protocol:          ipv4.ProtocolNumber,
+		AddressWithPrefix: own.WithPrefix(),
+	}, stack.AddressProperties{}))
+	var lock sync.Mutex
+	forward := forwarder.TCP(n.stack, nil, &lock, false, 0, 0)
+	n.stack.SetTransportProtocolHandler(tcp.ProtocolNumber, forward.HandlePacket)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	port := uint16(host.Addr().(*net.TCPAddr).Port) //nolint:gosec // a port fits
+	_, err = gonet.DialContextTCP(ctx, n.stack, tcpip.FullAddress{NIC: 1, Addr: own, Port: port}, ipv4.ProtocolNumber)
+	require.ErrorContains(t, err, "refused")
 }

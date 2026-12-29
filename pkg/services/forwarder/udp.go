@@ -25,6 +25,9 @@ func UDP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mute
 		natLock.Lock()
 		if replaced, ok := nat[localAddress]; ok {
 			localAddress = replaced
+		} else if isStackAddress(s, localAddress) {
+			natLock.Unlock()
+			return false
 		}
 		natLock.Unlock()
 
