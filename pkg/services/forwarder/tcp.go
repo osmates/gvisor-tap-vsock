@@ -23,7 +23,7 @@ const (
 	defaultTCPConnectTimeout = 30 * time.Second
 )
 
-func TCP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mutex, ec2MetadataAccess bool, maxInFlight int, connectTimeout time.Duration) *tcp.Forwarder {
+func TCP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mutex, ec2MetadataAccess bool, maxInFlight int, connectTimeout time.Duration, outbound Outbound) *tcp.Forwarder {
 	if maxInFlight <= 0 {
 		maxInFlight = defaultTCPMaxInFlight
 	}
@@ -47,9 +47,11 @@ func TCP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mute
 			return
 		}
 		natLock.Unlock()
-		outbound, err := net.DialTimeout("tcp", net.JoinHostPort(localAddress.String(), fmt.Sprint(r.ID().LocalPort)), connectTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+		conn, err := outbound.DialTCP(ctx, net.JoinHostPort(localAddress.String(), fmt.Sprint(r.ID().LocalPort)))
+		cancel()
 		if err != nil {
-			log.Tracef("net.DialTimeout() = %v", err)
+			log.Tracef("outbound.DialTCP() = %v", err)
 			r.Complete(true)
 			return
 		}
@@ -69,7 +71,7 @@ func TCP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mute
 
 		remote := tcpproxy.DialProxy{
 			DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
-				return outbound, nil
+				return conn, nil
 			},
 		}
 		remote.HandleConn(gonet.NewTCPConn(&wq, ep))

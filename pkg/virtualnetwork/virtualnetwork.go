@@ -52,7 +52,12 @@ func (n *VirtualNetwork) SetAPIToken(token string) {
 	n.apiToken = token
 }
 
-func New(configuration *types.Configuration) (*VirtualNetwork, error) {
+func New(configuration *types.Configuration, opts ...Option) (*VirtualNetwork, error) {
+	var chosen options
+	for _, opt := range opts {
+		opt(&chosen)
+	}
+
 	var endpoint stack.LinkEndpoint
 
 	ipPool, err := tap.NewIPPool(configuration.Subnet)
@@ -121,7 +126,7 @@ func New(configuration *types.Configuration) (*VirtualNetwork, error) {
 		return nil, fmt.Errorf("cannot create network stack: %w", err)
 	}
 
-	portsForwarder, dnsServer, dhcpServer, err := addServices(configuration, stack, ipPool)
+	portsForwarder, dnsServer, dhcpServer, err := addServices(configuration, stack, ipPool, chosen)
 	if err != nil {
 		return nil, fmt.Errorf("cannot add network services: %w", err)
 	}

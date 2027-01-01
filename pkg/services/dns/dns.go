@@ -363,6 +363,8 @@ type Server struct {
 	udpConn net.PacketConn
 	tcpLn   net.Listener
 	handler *dnsHandler
+	// custom answers every query in place of handler. Nil for the default.
+	custom dns.Handler
 }
 
 func New(udpConn net.PacketConn, tcpLn net.Listener, zones []types.Zone) (*Server, error) {
@@ -386,18 +388,32 @@ func NewWithUpstreamResolver(udpConn net.PacketConn, tcpLn net.Listener, zones [
 // zones with s, so that zones added or updated through AddZone on either
 // server are served on all the listeners. Either argument can be nil.
 func (s *Server) WithConns(udpConn net.PacketConn, tcpLn net.Listener) *Server {
-	return &Server{udpConn: udpConn, tcpLn: tcpLn, handler: s.handler}
+	return &Server{udpConn: udpConn, tcpLn: tcpLn, handler: s.handler, custom: s.custom}
+}
+
+// WithHandler returns a server on the same listeners that answers every query
+// with handler, so that neither the zones nor the host's resolver are asked.
+func (s *Server) WithHandler(handler dns.Handler) *Server {
+	return &Server{udpConn: s.udpConn, tcpLn: s.tcpLn, handler: s.handler, custom: handler}
+}
+
+func (s *Server) mux(answer dns.HandlerFunc) *dns.ServeMux {
+	mux := dns.NewServeMux()
+	if s.custom != nil {
+		mux.Handle(".", s.custom)
+	} else {
+		mux.HandleFunc(".", answer)
+	}
+	return mux
 }
 
 func (s *Server) Serve() error {
 	if s.udpConn == nil {
 		return nil
 	}
-	mux := dns.NewServeMux()
-	mux.HandleFunc(".", s.handler.handleUDP)
 	srv := &dns.Server{
 		PacketConn: s.udpConn,
-		Handler:    mux,
+		Handler:    s.mux(s.handler.handleUDP),
 	}
 	return srv.ActivateAndServe()
 }
@@ -406,11 +422,9 @@ func (s *Server) ServeTCP() error {
 	if s.tcpLn == nil {
 		return nil
 	}
-	mux := dns.NewServeMux()
-	mux.HandleFunc(".", s.handler.handleTCP)
 	tcpSrv := &dns.Server{
 		Listener: s.tcpLn,
-		Handler:  mux,
+		Handler:  s.mux(s.handler.handleTCP),
 	}
 	return tcpSrv.ActivateAndServe()
 }

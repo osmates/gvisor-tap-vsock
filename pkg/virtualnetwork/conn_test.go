@@ -130,7 +130,7 @@ func TestDoesNotForwardTheStacksOwnAddress(t *testing.T) {
 		AddressWithPrefix: own.WithPrefix(),
 	}, stack.AddressProperties{}))
 	var lock sync.Mutex
-	forward := forwarder.TCP(n.stack, nil, &lock, false, 0, 0)
+	forward := forwarder.TCP(n.stack, nil, &lock, false, 0, 0, forwarder.HostOutbound())
 	n.stack.SetTransportProtocolHandler(tcp.ProtocolNumber, forward.HandlePacket)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

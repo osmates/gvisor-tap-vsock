@@ -14,6 +14,7 @@ import (
 	"github.com/containers/gvisor-tap-vsock/pkg/services/forwarder"
 	"github.com/containers/gvisor-tap-vsock/pkg/tap"
 	"github.com/containers/gvisor-tap-vsock/pkg/types"
+	mdns "github.com/miekg/dns"
 	log "github.com/sirupsen/logrus"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
@@ -25,17 +26,23 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 )
 
-func addServices(configuration *types.Configuration, s *stack.Stack, ipPool *tap.IPPool) (*forwarder.PortsForwarder, *dns.Server, *dhcp.Server, error) {
+func addServices(configuration *types.Configuration, s *stack.Stack, ipPool *tap.IPPool, opts options) (*forwarder.PortsForwarder, *dns.Server, *dhcp.Server, error) {
 	var natLock sync.Mutex
 	translation := parseNATTable(configuration)
 
+	outbound := opts.outbound
+	if outbound == nil {
+		outbound = forwarder.HostOutbound()
+		// An Outbound carries no ICMP. Without this handler nothing answers
+		// an echo request to another host.
+		s.SetTransportProtocolHandler(icmp.ProtocolNumber4, forwarder.ICMP(s, translation, &natLock).HandlePacket)
+	}
+
 	tcpForwarder := forwarder.TCP(s, translation, &natLock, configuration.Ec2MetadataAccess,
-		configuration.TCPMaxInFlight, time.Duration(configuration.TCPConnectTimeout)*time.Second)
+		configuration.TCPMaxInFlight, time.Duration(configuration.TCPConnectTimeout)*time.Second, outbound)
 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, tcpForwarder.HandlePacket)
-	udpForwarder := forwarder.UDP(s, translation, &natLock, configuration.Ec2MetadataAccess)
+	udpForwarder := forwarder.UDP(s, translation, &natLock, configuration.Ec2MetadataAccess, outbound)
 	s.SetTransportProtocolHandler(udp.ProtocolNumber, udpForwarder.HandlePacket)
-	icmpForwarder := forwarder.ICMP(s, translation, &natLock)
-	s.SetTransportProtocolHandler(icmp.ProtocolNumber4, icmpForwarder.HandlePacket)
 	if configuration.EnableIPv6 {
 		gatewayIPv6 := tcpip.AddrFrom16Slice(net.ParseIP(configuration.GatewayIPv6).To16())
 		s.SetTransportProtocolHandler(icmp.ProtocolNumber6, forwarder.ICMPv6(gatewayIPv6))
@@ -46,7 +53,7 @@ func addServices(configuration *types.Configuration, s *stack.Stack, ipPool *tap
 		return nil, nil, nil, err
 	}
 
-	dnsServer, err := createDNSServer(configuration, s)
+	dnsServer, err := createDNSServer(configuration, s, opts.dnsHandler)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -67,7 +74,7 @@ func parseNATTable(configuration *types.Configuration) map[tcpip.Address]tcpip.A
 	return translation
 }
 
-func createDNSServer(configuration *types.Configuration, s *stack.Stack) (*dns.Server, error) {
+func createDNSServer(configuration *types.Configuration, s *stack.Stack, handler mdns.Handler) (*dns.Server, error) {
 	udpConn, err := gonet.DialUDP(s, &tcpip.FullAddress{
 		NIC:  1,
 		Addr: tcpip.AddrFrom4Slice(net.ParseIP(configuration.GatewayIP).To4()),
@@ -89,6 +96,9 @@ func createDNSServer(configuration *types.Configuration, s *stack.Stack) (*dns.S
 	server, err := dns.New(udpConn, tcpLn, configuration.DNS)
 	if err != nil {
 		return nil, err
+	}
+	if handler != nil {
+		server = server.WithHandler(handler)
 	}
 
 	go func() {
